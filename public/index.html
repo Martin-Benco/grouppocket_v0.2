@@ -8,6 +8,9 @@
     <link rel="stylesheet" href="./styles.css">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     
+    <!-- Tesseract.js for OCR -->
+    <script src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'></script>
+    
     <!-- Firebase SDK -->
     <script type="module">
         import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
@@ -97,6 +100,11 @@
                         <span>Rozdeliť na položky</span>
                         <img src="./icons/arrow-right.svg" alt="→" class="arrow-icon" />
                     </div>
+                    
+                    <!-- Tlačidlo na skenovanie bločku -->
+                    <button class="scan-receipt-button" id="scanReceiptBtn">
+                        📷 Naskenuj bloček
+                    </button>
                 </div>
 
                 <div class="split-between-section">

@@ -28,6 +28,9 @@ document.addEventListener('DOMContentLoaded', () => {
     
     // Spusti animované demo pre input sumy
     startAmountTypingAnimation();
+    
+    // Skontroluj či používateľ prichádza cez zdieľaný link
+    handleJoinViaLink();
 
     console.log('✅ Aplikácia V2 inicializovaná!');
 });
@@ -120,6 +123,7 @@ function initializeQuickSplitPage() {
     const splitItemsField = document.querySelector('.split-items-field');
     const editButton = document.querySelector('.edit-button');
     const payerField = document.querySelector('.payer-field');
+    const scanReceiptBtn = document.getElementById('scanReceiptBtn');
     
     // Inicializácia účastníkov
     initializeParticipants();
@@ -159,6 +163,13 @@ function initializeQuickSplitPage() {
         payerField.addEventListener('click', () => {
             console.log('👤 Klik na výber platiča');
             showPayerModal();
+        });
+    }
+    
+    if (scanReceiptBtn) {
+        scanReceiptBtn.addEventListener('click', () => {
+            console.log('📷 Klik na Naskenuj bloček');
+            handleReceiptScan();
         });
     }
 
@@ -856,4 +867,651 @@ function startAmountTypingAnimation() {
 
     // spusti po krátkej pauze
     setTimeout(cycle, 600);
+}
+
+// ===== PRIPOJENIE DO SKUPINY CEST QR/LINK =====
+
+async function handleJoinViaLink() {
+    // Získaj URL parametre
+    const urlParams = new URLSearchParams(window.location.search);
+    const shareId = urlParams.get('share');
+    
+    if (!shareId) {
+        // Žiadny share link, pokračuj normálne
+        return;
+    }
+    
+    console.log('🔗 Pripájam sa ku skupine cez link:', shareId);
+    
+    try {
+        // Načítaj dáta skupiny z Firebase
+        const groupData = await loadGroupFromFirebase(shareId);
+        
+        if (!groupData) {
+            showNotification('Skupina nebola nájdená', 'error');
+            return;
+        }
+        
+        console.log('✅ Skupina načítaná:', groupData);
+        
+        // Krok 1: Spýtaj sa na prezývku
+        const nickname = await askForNickname();
+        
+        if (!nickname || nickname.trim() === '') {
+            showNotification('Prezývka je povinná', 'error');
+            return;
+        }
+        
+        // Krok 2: Spýtaj sa či zaplatil niečo za skupinu
+        const hasPaid = await askIfPaidForGroup();
+        
+        let fullName = nickname;
+        let iban = '';
+        
+        // Krok 3: Ak zaplatil, spýtaj sa na celé meno a IBAN
+        if (hasPaid) {
+            const paymentDetails = await askForPaymentDetails(nickname);
+            
+            if (!paymentDetails) {
+                showNotification('Platobné údaje sú potrebné pre refund', 'error');
+                return;
+            }
+            
+            fullName = paymentDetails.fullName;
+            iban = paymentDetails.iban;
+        }
+        
+        // Krok 4: Pripoj používateľa do skupiny
+        await joinGroup(shareId, {
+            nickname: nickname.trim(),
+            fullName: fullName.trim(),
+            iban: iban,
+            hasPaid: hasPaid,
+            joinedAt: new Date()
+        });
+        
+        // Krok 5: Načítaj dáta skupiny do QuickSplit
+        loadGroupDataToQuickSplit(groupData);
+        
+        showNotification(`Úspešne si sa pripojil do skupiny ako ${nickname}!`, 'success');
+        
+        // Odstráň share parameter z URL bez reloadovania stránky
+        window.history.replaceState({}, document.title, window.location.pathname);
+        
+    } catch (error) {
+        console.error('❌ Chyba pri pripájaní do skupiny:', error);
+        showNotification('Nepodarilo sa pripojiť do skupiny', 'error');
+    }
+}
+
+async function loadGroupFromFirebase(shareId) {
+    if (!window.firebaseDB) {
+        console.log('Firebase nie je dostupný');
+        return null;
+    }
+    
+    try {
+        const sharesRef = window.firebaseCollection(window.firebaseDB, 'shares');
+        const q = window.firebaseQuery(sharesRef, window.firebaseWhere('id', '==', shareId));
+        const snapshot = await window.firebaseGetDocs(q);
+        
+        if (snapshot.empty) {
+            return null;
+        }
+        
+        const doc = snapshot.docs[0];
+        return doc.data().data;
+    } catch (error) {
+        console.error('Chyba pri načítaní skupiny:', error);
+        return null;
+    }
+}
+
+function askForNickname() {
+    return new Promise((resolve) => {
+        const modal = createModal('Pripojenie do skupiny', `
+            <div class="join-modal-content">
+                <p style="color: #ffffff; margin-bottom: 16px; text-align: center;">
+                    Zadaj svoju prezývku pre túto skupinu
+                </p>
+                <input type="text" id="nicknameInput" placeholder="Tvoja prezývka" 
+                    class="participant-input" style="width: 100%; margin-bottom: 16px;">
+            </div>
+        `);
+        
+        const nicknameInput = modal.querySelector('#nicknameInput');
+        const closeBtn = modal.querySelector('.close-modal-btn');
+        
+        // Zmeň text tlačidla
+        closeBtn.textContent = 'Pokračovať';
+        
+        // Focus na input
+        setTimeout(() => nicknameInput.focus(), 100);
+        
+        // Enter na pokračovanie
+        nicknameInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                closeBtn.click();
+            }
+        });
+        
+        closeBtn.addEventListener('click', () => {
+            const value = nicknameInput.value.trim();
+            closeModal();
+            resolve(value);
+        });
+    });
+}
+
+function askIfPaidForGroup() {
+    return new Promise((resolve) => {
+        const modal = createModal('Zaplatil si niečo za skupinu?', `
+            <div class="payment-question-modal">
+                <p style="color: #ffffff; margin-bottom: 24px; text-align: center;">
+                    Ak si zaplatil nejaké výdavky za skupinu, zadáš teraz svoje platobné údaje pre prípadný refund.
+                </p>
+                <div style="display: flex; gap: 12px;">
+                    <button id="btnYes" class="payment-answer-btn yes-btn">
+                        Áno, zaplatil som
+                    </button>
+                    <button id="btnNo" class="payment-answer-btn no-btn">
+                        Nie, nezaplatil som
+                    </button>
+                </div>
+            </div>
+        `);
+        
+        const btnYes = modal.querySelector('#btnYes');
+        const btnNo = modal.querySelector('#btnNo');
+        
+        // Odstráň pôvodné close tlačidlo
+        const originalCloseBtn = modal.querySelector('.close-modal-btn');
+        if (originalCloseBtn) {
+            originalCloseBtn.style.display = 'none';
+        }
+        
+        btnYes.addEventListener('click', () => {
+            closeModal();
+            resolve(true);
+        });
+        
+        btnNo.addEventListener('click', () => {
+            closeModal();
+            resolve(false);
+        });
+    });
+}
+
+function askForPaymentDetails(nickname) {
+    return new Promise((resolve) => {
+        const modal = createModal('Platobné údaje', `
+            <div class="payment-details-modal">
+                <p style="color: #ffffff; margin-bottom: 16px; text-align: center;">
+                    Zadaj svoje údaje pre prípadný refund výdavkov
+                </p>
+                <div style="display: flex; flex-direction: column; gap: 12px;">
+                    <input type="text" id="fullNameInput" placeholder="Celé meno (meno a priezvisko)" 
+                        class="participant-input" value="${nickname}">
+                    <input type="text" id="ibanInput" placeholder="IBAN (napr. SK12 3456 7890...)" 
+                        class="participant-input">
+                    <div id="errorMessage" style="color: #EF4444; font-size: 14px; display: none;"></div>
+                </div>
+            </div>
+        `);
+        
+        const fullNameInput = modal.querySelector('#fullNameInput');
+        const ibanInput = modal.querySelector('#ibanInput');
+        const errorMessage = modal.querySelector('#errorMessage');
+        const closeBtn = modal.querySelector('.close-modal-btn');
+        
+        closeBtn.textContent = 'Uložiť';
+        
+        // Focus na celé meno
+        setTimeout(() => fullNameInput.focus(), 100);
+        
+        closeBtn.addEventListener('click', () => {
+            const fullName = fullNameInput.value.trim();
+            const iban = ibanInput.value.replace(/\s/g, '').toUpperCase();
+            
+            // Validácia
+            if (!fullName || fullName.length < 3) {
+                errorMessage.textContent = 'Zadaj celé meno (min. 3 znaky)';
+                errorMessage.style.display = 'block';
+                return;
+            }
+            
+            if (!iban.startsWith('SK') || iban.length < 24) {
+                errorMessage.textContent = 'Zadaj platný slovenský IBAN (začína SK, min. 24 znakov)';
+                errorMessage.style.display = 'block';
+                return;
+            }
+            
+            closeModal();
+            resolve({ fullName, iban });
+        });
+    });
+}
+
+async function joinGroup(shareId, userData) {
+    if (!window.firebaseDB) {
+        console.log('Firebase nie je dostupný, používam lokálne uloženie');
+        return;
+    }
+    
+    try {
+        // Ulož používateľa do Firebase
+        const membersRef = window.firebaseCollection(window.firebaseDB, 'groupMembers');
+        await window.firebaseAddDoc(membersRef, {
+            shareId: shareId,
+            ...userData,
+            createdAt: new Date()
+        });
+        
+        console.log('✅ Používateľ úspešne pridaný do skupiny');
+    } catch (error) {
+        console.error('Chyba pri pridávaní používateľa:', error);
+        throw error;
+    }
+}
+
+function loadGroupDataToQuickSplit(groupData) {
+    // Načítaj dáta skupiny do QuickSplit
+    if (groupData.amount) {
+        quickSplitData.amount = groupData.amount;
+        const amountInput = document.getElementById('amountInputAnimated');
+        if (amountInput) {
+            amountInput.value = groupData.amount.toFixed(2) + '€';
+            amountInput.classList.add('filled');
+            amountInput.classList.remove('animating');
+        }
+    }
+    
+    if (groupData.participants && groupData.participants.length > 0) {
+        quickSplitData.participants = groupData.participants;
+        updateParticipantsDisplay();
+    }
+    
+    if (groupData.payer) {
+        quickSplitData.payer = groupData.payer;
+        updatePayerDisplay();
+    }
+    
+    calculateAmounts();
+}
+
+// ===== RECEIPT SCANNER =====
+
+let cameraStream = null;
+
+function isMobileDevice() {
+    // Detekcia mobilného zariadenia
+    const hasTouch = 'ontouchstart' in window;
+    const hasMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+    const hasMediaDevices = 'mediaDevices' in navigator && 'getUserMedia' in navigator.mediaDevices;
+    
+    return (hasTouch || hasMobileUA) && hasMediaDevices;
+}
+
+async function handleReceiptScan() {
+    console.log('📷 Začínam skenovanie bločku...');
+    
+    // Kontrola či je mobilné zariadenie
+    if (!isMobileDevice()) {
+        showDesktopFallback();
+        return;
+    }
+    
+    // Skontroluj podporu kamery
+    if (!('mediaDevices' in navigator) || !('getUserMedia' in navigator.mediaDevices)) {
+        showNotification('Váš prehliadač nepodporuje prístup ku kamere', 'error');
+        return;
+    }
+    
+    try {
+        // Otvor kameru
+        await openCamera();
+    } catch (error) {
+        console.error('Chyba pri otváraní kamery:', error);
+        if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+            showCameraPermissionError();
+        } else {
+            showNotification('Nepodarilo sa otvoriť kameru', 'error');
+        }
+    }
+}
+
+function showDesktopFallback() {
+    const modal = createModal('', `
+        <div style="text-align: center; padding: 20px;">
+            <div style="font-size: 64px; margin-bottom: 16px;">📱</div>
+            <h3 style="color: #ffffff; margin-bottom: 12px; font-size: 20px;">
+                Táto funkcia funguje len na mobilných zariadeniach :(
+            </h3>
+            <p style="color: #9CA3AF; font-size: 14px; line-height: 1.6;">
+                Otvor si GroupPocket v mobile a skús to znova.
+            </p>
+        </div>
+    `);
+}
+
+function showCameraPermissionError() {
+    const modal = createModal('', `
+        <div style="text-align: center; padding: 20px;">
+            <div style="font-size: 64px; margin-bottom: 16px;">📷</div>
+            <h3 style="color: #ffffff; margin-bottom: 12px; font-size: 20px;">
+                Potrebujeme prístup ku kamere
+            </h3>
+            <p style="color: #9CA3AF; font-size: 14px; line-height: 1.6; margin-bottom: 16px;">
+                Pre skenovanie bločku potrebujeme povolenie na použitie kamery. 
+                Povoľ prístup v nastaveniach prehliadača a skús to znova.
+            </p>
+        </div>
+    `);
+}
+
+async function openCamera() {
+    // Vytvor camera modal
+    const cameraModal = document.createElement('div');
+    cameraModal.className = 'camera-modal';
+    cameraModal.innerHTML = `
+        <div class="camera-container">
+            <video id="cameraVideo" class="camera-video" autoplay playsinline></video>
+            <canvas id="cameraCanvas" class="camera-canvas"></canvas>
+            <div class="camera-controls">
+                <button class="camera-btn camera-btn-capture" id="captureBtn">
+                    📷 Odfotiť bloček
+                </button>
+                <button class="camera-btn camera-btn-close" id="closeCameraBtn">
+                    ✕
+                </button>
+            </div>
+        </div>
+    `;
+    
+    document.body.appendChild(cameraModal);
+    
+    const video = document.getElementById('cameraVideo');
+    const canvas = document.getElementById('cameraCanvas');
+    const captureBtn = document.getElementById('captureBtn');
+    const closeBtn = document.getElementById('closeCameraBtn');
+    
+    try {
+        // Požiadaj o kameru (zadnú kameru pre mobily)
+        cameraStream = await navigator.mediaDevices.getUserMedia({
+            video: {
+                facingMode: 'environment',
+                width: { ideal: 1920 },
+                height: { ideal: 1080 }
+            }
+        });
+        
+        video.srcObject = cameraStream;
+        
+        // Capture button
+        captureBtn.addEventListener('click', async () => {
+            await captureAndProcessReceipt(video, canvas);
+            closeCamera(cameraModal);
+        });
+        
+        // Close button
+        closeBtn.addEventListener('click', () => {
+            closeCamera(cameraModal);
+        });
+        
+    } catch (error) {
+        closeCamera(cameraModal);
+        throw error;
+    }
+}
+
+function closeCamera(cameraModal) {
+    if (cameraStream) {
+        cameraStream.getTracks().forEach(track => track.stop());
+        cameraStream = null;
+    }
+    if (cameraModal && cameraModal.parentNode) {
+        cameraModal.remove();
+    }
+}
+
+async function captureAndProcessReceipt(video, canvas) {
+    // Zachyť obrázok z videa
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0);
+    
+    // Konvertuj na blob
+    canvas.toBlob(async (blob) => {
+        if (!blob) {
+            showNotification('Nepodarilo sa odfotiť bloček', 'error');
+            return;
+        }
+        
+        // Zobraz processing modal
+        showOCRProcessing();
+        
+        try {
+            // Spracuj OCR
+            const items = await processReceiptOCR(blob);
+            
+            // Zavri processing modal
+            closeModal();
+            
+            if (items && items.length > 0) {
+                // Zobraz výsledky
+                showReceiptItems(items);
+            } else {
+                showNotification('Ups, nepodarilo sa prečítať bloček. Skús to ešte raz alebo zadaj položky ručne.', 'error');
+            }
+        } catch (error) {
+            console.error('Chyba pri spracovaní OCR:', error);
+            closeModal();
+            showNotification('Ups, nepodarilo sa prečítať bloček. Skús to ešte raz alebo zadaj položky ručne.', 'error');
+        }
+    }, 'image/jpeg', 0.9);
+}
+
+function showOCRProcessing() {
+    const modal = document.createElement('div');
+    modal.className = 'modal';
+    modal.innerHTML = `
+        <div class="ocr-processing">
+            <div class="ocr-spinner"></div>
+            <div class="ocr-processing-text">Skenujem a čítam položky...</div>
+            <div class="ocr-processing-subtext">Chvíľku strpenia</div>
+        </div>
+    `;
+    document.body.appendChild(modal);
+}
+
+async function processReceiptOCR(imageBlob) {
+    console.log('🔍 Spracúvam OCR...');
+    
+    // Skontroluj či je Tesseract dostupný
+    if (typeof Tesseract === 'undefined') {
+        console.error('Tesseract.js nie je načítaný');
+        throw new Error('OCR library not loaded');
+    }
+    
+    try {
+        // Vytvor URL z blobu
+        const imageUrl = URL.createObjectURL(imageBlob);
+        
+        // Spusti OCR (Tesseract.js)
+        const result = await Tesseract.recognize(
+            imageUrl,
+            'slk', // Slovenský jazyk
+            {
+                logger: (m) => {
+                    if (m.status === 'recognizing text') {
+                        console.log(`OCR Progress: ${Math.round(m.progress * 100)}%`);
+                    }
+                }
+            }
+        );
+        
+        URL.revokeObjectURL(imageUrl);
+        
+        console.log('✅ OCR dokončené');
+        console.log('Text:', result.data.text);
+        
+        // Parsuj text na položky
+        const items = parseReceiptText(result.data.text);
+        
+        return items;
+        
+    } catch (error) {
+        console.error('❌ Chyba OCR:', error);
+        throw error;
+    }
+}
+
+function parseReceiptText(text) {
+    console.log('📝 Parsujem text bločku...');
+    
+    const lines = text.split('\n').filter(line => line.trim().length > 0);
+    const items = [];
+    
+    // Regex pre cenu: číslo s desatinnou bodkou alebo čiarkou na konci riadku
+    const priceRegex = /(\d+[.,]\d{2})\s*€?\s*$/;
+    
+    // Kľúčové slová ktoré chceme preskočiť
+    const skipKeywords = ['spolu', 'total', 'subtotal', 'medzisúčet', 'dph', 'vat', 'suma', 'platba', 'hotovosť', 'karta', 'ďakujeme'];
+    
+    for (const line of lines) {
+        const trimmedLine = line.trim().toLowerCase();
+        
+        // Preskočí sumárne riadky
+        if (skipKeywords.some(keyword => trimmedLine.includes(keyword))) {
+            continue;
+        }
+        
+        // Hľadaj cenu na konci riadku
+        const priceMatch = line.match(priceRegex);
+        
+        if (priceMatch) {
+            // Získaj cenu a názov
+            const priceStr = priceMatch[1].replace(',', '.');
+            const price = parseFloat(priceStr);
+            
+            // Získaj názov (všetko pred cenou)
+            const name = line.substring(0, line.lastIndexOf(priceMatch[0])).trim();
+            
+            if (name.length > 2 && price > 0 && price < 1000) {
+                items.push({
+                    name: name,
+                    price: price,
+                    selected: true
+                });
+            }
+        }
+    }
+    
+    console.log(`✅ Našiel som ${items.length} položiek`);
+    return items;
+}
+
+function showReceiptItems(items) {
+    const modal = document.createElement('div');
+    modal.className = 'modal';
+    
+    const totalAmount = items.filter(item => item.selected).reduce((sum, item) => sum + item.price, 0);
+    
+    modal.innerHTML = `
+        <div class="receipt-items-container">
+            <h3 class="receipt-items-header">Položky z bločku</h3>
+            
+            <div class="receipt-total">
+                <span class="receipt-total-label">Celková suma:</span>
+                <span class="receipt-total-amount">${totalAmount.toFixed(2)} €</span>
+            </div>
+            
+            <div class="receipt-items-table" id="receiptItemsTable">
+                ${items.map((item, index) => `
+                    <div class="receipt-item-row">
+                        <div class="receipt-item-name">
+                            <input type="text" value="${item.name}" data-index="${index}">
+                        </div>
+                        <div class="receipt-item-price">${item.price.toFixed(2)} €</div>
+                        <input type="checkbox" class="receipt-item-checkbox" ${item.selected ? 'checked' : ''} data-index="${index}">
+                    </div>
+                `).join('')}
+            </div>
+            
+            <div class="receipt-actions">
+                <button class="btn receipt-btn-cancel" id="receiptCancelBtn">Zrušiť</button>
+                <button class="btn receipt-btn-retake" id="receiptRetakeBtn">Znova odfotiť</button>
+                <button class="btn receipt-btn-confirm" id="receiptConfirmBtn">Použiť</button>
+            </div>
+        </div>
+    `;
+    
+    document.body.appendChild(modal);
+    
+    // Event listenery
+    const checkboxes = modal.querySelectorAll('.receipt-item-checkbox');
+    const nameInputs = modal.querySelectorAll('.receipt-item-name input');
+    const totalAmountEl = modal.querySelector('.receipt-total-amount');
+    
+    // Aktualizuj názov položky
+    nameInputs.forEach(input => {
+        input.addEventListener('change', (e) => {
+            const index = parseInt(e.target.dataset.index);
+            items[index].name = e.target.value;
+        });
+    });
+    
+    // Aktualizuj výber položky
+    checkboxes.forEach(checkbox => {
+        checkbox.addEventListener('change', (e) => {
+            const index = parseInt(e.target.dataset.index);
+            items[index].selected = e.target.checked;
+            
+            // Prepočítaj celkovú sumu
+            const newTotal = items.filter(item => item.selected).reduce((sum, item) => sum + item.price, 0);
+            totalAmountEl.textContent = `${newTotal.toFixed(2)} €`;
+        });
+    });
+    
+    // Cancel button
+    document.getElementById('receiptCancelBtn').addEventListener('click', () => {
+        modal.remove();
+    });
+    
+    // Retake button
+    document.getElementById('receiptRetakeBtn').addEventListener('click', () => {
+        modal.remove();
+        handleReceiptScan();
+    });
+    
+    // Confirm button
+    document.getElementById('receiptConfirmBtn').addEventListener('click', () => {
+        const selectedItems = items.filter(item => item.selected);
+        
+        if (selectedItems.length === 0) {
+            showNotification('Vyber aspoň jednu položku', 'error');
+            return;
+        }
+        
+        // Ulož položky do quickSplitData
+        quickSplitData.splitItems = selectedItems;
+        
+        // Nastav celkovú sumu
+        const total = selectedItems.reduce((sum, item) => sum + item.price, 0);
+        quickSplitData.amount = total;
+        
+        // Aktualizuj UI
+        const amountInput = document.getElementById('amountInputAnimated');
+        if (amountInput) {
+            amountInput.value = total.toFixed(2) + '€';
+            amountInput.classList.add('filled');
+            amountInput.classList.remove('animating');
+        }
+        
+        calculateAmounts();
+        
+        modal.remove();
+        showNotification(`Pridaných ${selectedItems.length} položiek za ${total.toFixed(2)} €`, 'success');
+    });
 }

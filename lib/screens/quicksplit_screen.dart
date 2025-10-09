@@ -58,6 +58,10 @@ class _QuickSplitScreenState extends State<QuickSplitScreen> {
             
             // Split items field
             const SplitItemsField(),
+            const SizedBox(height: 12),
+            
+            // Receipt scanner button
+            _buildReceiptScannerButton(context),
             const SizedBox(height: 32), // väčšia medzera pred ďalším nadpisom
             
             // Split between section
@@ -82,22 +86,9 @@ class _QuickSplitScreenState extends State<QuickSplitScreen> {
     final appState = context.watch<AppState>();
     final currentName = appState.currentUserName ?? 'Ty';
     final isCurrentPayer = appState.payer == currentName;
-    final hasConfigured = appState.payeeIban.isNotEmpty && appState.payeeName.isNotEmpty && appState.payeeIban.startsWith('SK');
-    // Resetni prompt, ak sa zmenil platca
-    if (_lastPayerPrompted != appState.payer) {
-      _askedPayeeOnce = false;
-      _lastPayerPrompted = appState.payer;
-    }
-    // Ak som tvorca (QS ešte neexistuje), pýtaj až po prvej zmene sumy.
-    final isCreatorSession = appState.quicksplitId == null;
-    final canPromptNow = isCreatorSession ? appState.hasChangedAmount : true;
-    // Spusti prompt podľa pravidiel vyššie
-    if (!_askedPayeeOnce && isCurrentPayer && !hasConfigured && canPromptNow) {
-      _askedPayeeOnce = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _askForPayeeDetails(appState);
-      });
-    }
+    // Automatické pýtanie platobných údajov je vypnuté.
+    // Údaje sa vyžadujú len pri kliknutí na "Zaplatiť" alebo pri pripojení cez link
+    // ak používateľ odpovie "Áno" na otázku "Zaplatil si niečo za skupinu?"
     return const SizedBox.shrink();
   }
 
@@ -186,6 +177,89 @@ class _QuickSplitScreenState extends State<QuickSplitScreen> {
           ),
         );
       },
+    );
+  }
+  
+  Widget _buildReceiptScannerButton(BuildContext context) {
+    return OutlinedButton(
+      onPressed: () => _handleReceiptScan(context),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: const Color(0xFF5E18EA),
+        side: const BorderSide(
+          color: Color(0xFF5E18EA),
+          width: 2,
+          style: BorderStyle.solid,
+        ),
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+        ),
+      ),
+      child: const Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            '📷',
+            style: TextStyle(fontSize: 20),
+          ),
+          SizedBox(width: 8),
+          Text(
+            'Naskenuj bloček',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+  
+  void _handleReceiptScan(BuildContext context) {
+    // Pre mobilnú verziu: zatiaľ len placeholder
+    // V budúcnosti tu môžeme implementovať kameru + OCR
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: const Color(0xFF1A1A1A),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              '📱',
+              style: TextStyle(fontSize: 64),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Funkcia bude čoskoro dostupná',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Skenovanie bločku s automatickým rozpoznaním položiek príde v nasledujúcej verzii.',
+              style: TextStyle(
+                color: Color(0xFF9CA3AF),
+                fontSize: 14,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text(
+              'OK',
+              style: TextStyle(color: Color(0xFF5E18EA)),
+            ),
+          ),
+        ],
+      ),
     );
   }
   

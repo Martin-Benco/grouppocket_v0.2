@@ -53,18 +53,29 @@ class _MainScreenState extends State<MainScreen> with TickerProviderStateMixin {
         await context.read<FirebaseService>().watchQuickSplit(qs).firstWhere((d) => d != null);
       } catch (_) {}
     }
-    // ak je prítomné qs, spýtaj sa na prezývku až po načítaní
+    
+    // Krok 1: Spýtaj sa na prezývku
     final nickname = await _askForNickname();
     if (nickname == null || nickname.trim().isEmpty) return;
-    // priprav meno a nastav aktuálne meno používateľa pre túto session
+    
     final trimmed = nickname.trim();
     appState.setCurrentUserName(trimmed);
+    
     // pridaj lokálne len ak ešte neexistuje
     final already = appState.participants.any((p) => p.name.trim() == trimmed);
     if (!already) {
       // neprerátavať sumu do DB z tohto klienta, nech serverová verzia ostane
       appState.addParticipant(trimmed, sync: false);
     }
+    
+    // Krok 2: Spýtaj sa či zaplatil niečo za skupinu
+    final hasPaid = await _askIfPaidForGroup();
+    
+    // Krok 3: Ak áno, spýtaj sa na platobné údaje
+    if (hasPaid) {
+      await _askForPaymentDetailsAfterJoin(appState, trimmed);
+    }
+    
     // zapíš do Firestore
     await context.read<FirebaseService>().addParticipantToQuickSplit(qs, {
       'name': trimmed,
@@ -106,9 +117,137 @@ class _MainScreenState extends State<MainScreen> with TickerProviderStateMixin {
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(controller.text),
-              child: const Text('OK', style: TextStyle(color: Color(0xFF5E18EA))),
+              child: const Text('Pokračovať', style: TextStyle(color: Color(0xFF5E18EA))),
             ),
           ],
+        );
+      },
+    );
+  }
+
+  Future<bool> _askIfPaidForGroup() async {
+    return await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) {
+        return AlertDialog(
+          backgroundColor: const Color(0xFF1A1A1A),
+          title: const Text('Zaplatil si niečo za skupinu?', style: TextStyle(color: Colors.white, fontSize: 18)),
+          content: const Text(
+            'Ak si zaplatil nejaké výdavky za skupinu, zadáš teraz svoje platobné údaje pre prípadný refund.',
+            style: TextStyle(color: Color(0xFF9CA3AF), fontSize: 14),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              style: TextButton.styleFrom(
+                side: const BorderSide(color: Color(0xFFD9D9D9)),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              ),
+              child: const Text('Nie, nezaplatil som', style: TextStyle(color: Colors.white)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              style: TextButton.styleFrom(
+                backgroundColor: const Color(0xFF5E18EA),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              ),
+              child: const Text('Áno, zaplatil som', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        );
+      },
+    ) ?? false;
+  }
+
+  Future<void> _askForPaymentDetailsAfterJoin(AppState appState, String nickname) async {
+    final nameController = TextEditingController(text: nickname);
+    final ibanController = TextEditingController();
+    
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) {
+        String? error;
+        return StatefulBuilder(
+          builder: (context, setState) => AlertDialog(
+            backgroundColor: const Color(0xFF1A1A1A),
+            title: const Text('Platobné údaje', style: TextStyle(color: Colors.white)),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Zadaj svoje údaje pre prípadný refund výdavkov',
+                  style: TextStyle(color: Color(0xFF9CA3AF), fontSize: 14),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: nameController,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(
+                    hintText: 'Celé meno (meno a priezvisko)',
+                    hintStyle: TextStyle(color: Color(0xFF9CA3AF)),
+                    enabledBorder: OutlineInputBorder(
+                      borderSide: BorderSide(color: Color(0xFF929292)),
+                      borderRadius: BorderRadius.all(Radius.circular(8)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderSide: BorderSide(color: Color(0xFF5E18EA)),
+                      borderRadius: BorderRadius.all(Radius.circular(8)),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ibanController,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: InputDecoration(
+                    hintText: 'IBAN (napr. SK12 3456 7890...)',
+                    hintStyle: const TextStyle(color: Color(0xFF9CA3AF)),
+                    enabledBorder: const OutlineInputBorder(
+                      borderSide: BorderSide(color: Color(0xFF929292)),
+                      borderRadius: BorderRadius.all(Radius.circular(8)),
+                    ),
+                    focusedBorder: const OutlineInputBorder(
+                      borderSide: BorderSide(color: Color(0xFF5E18EA)),
+                      borderRadius: BorderRadius.all(Radius.circular(8)),
+                    ),
+                    errorText: error,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Zrušiť', style: TextStyle(color: Color(0xFF5E18EA))),
+              ),
+              TextButton(
+                onPressed: () {
+                  final name = nameController.text.trim();
+                  final iban = ibanController.text.replaceAll(' ', '').toUpperCase();
+                  
+                  // Validácia
+                  if (name.isEmpty || name.length < 3) {
+                    setState(() => error = 'Zadaj celé meno (min. 3 znaky)');
+                    return;
+                  }
+                  
+                  if (!iban.startsWith('SK') || iban.length < 24) {
+                    setState(() => error = 'Zadaj platný slovenský IBAN');
+                    return;
+                  }
+                  
+                  // Nastav platobné údaje
+                  appState.renameCurrentUser(name);
+                  appState.setPayee(iban: iban, name: name);
+                  Navigator.pop(context);
+                },
+                child: const Text('Uložiť', style: TextStyle(color: Color(0xFF5E18EA))),
+              ),
+            ],
+          ),
         );
       },
     );

@@ -82,14 +82,11 @@ class PayerField extends StatelessWidget {
                   final isSelected = participant.name == appState.payer;
                   
                   return GestureDetector(
-                    onTap: () async {
+                    onTap: () {
                       appState.setPayer(participant.name);
                       Navigator.pop(context);
-                      final currentName = appState.currentUserName ?? 'Ty';
-                      if (participant.name == currentName) {
-                        // ak sa stal platcom aktuálny user, pýtaj si údaje
-                        await _askForPayeeDetails(context, appState);
-                      }
+                      // Automatické pýtanie platobných údajov je vypnuté.
+                      // Údaje sa vyžadujú len pri kliknutí na "Zaplatiť"
                     },
                     child: Container(
                       width: double.infinity,
