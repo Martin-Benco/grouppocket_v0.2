@@ -45,7 +45,13 @@ class FirebaseService {
           // nič nemeníme, už existuje
           return;
         }
-        final updated = [...current, participant];
+        final updated = [
+          ...current,
+          {
+            ...participant,
+            'isPaid': false,
+          }
+        ];
         tx.update(ref, {
           'participants': updated,
           'updatedAt': FieldValue.serverTimestamp(),

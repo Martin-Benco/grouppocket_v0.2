@@ -8,30 +8,33 @@ class SplitItemsField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => _showSplitItemsModal(context),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(
-          border: Border.all(color: const Color(0xFF929292)),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: const Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'Rozdeliť na položky',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 16,
+    return AbsorbPointer(
+      absorbing: true,
+      child: Opacity(
+        opacity: 0.6,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          decoration: BoxDecoration(
+            border: Border.all(color: const Color(0xFF929292)),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Rozdeliť na položky',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                ),
               ),
-            ),
-            Icon(
-              Icons.arrow_forward_ios,
-              color: Color(0xFF5E18EA),
-              size: 16,
-            ),
-          ],
+              Icon(
+                Icons.arrow_forward_ios,
+                color: Color(0xFF5E18EA),
+                size: 16,
+              ),
+            ],
+          ),
         ),
       ),
     );

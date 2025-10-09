@@ -50,40 +50,33 @@ class ParticipantsCard extends StatelessWidget {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                participant.name,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                ),
-              ),
-              Row(
-                children: [
-               if (participant.selected)
-                 SvgPicture.asset(
-                   'assets/icons/paidstatus.svg',
-                   width: 16,
-                   height: 16,
-                 )
-                  else
-                    Container(
-                      width: 16,
-                      height: 16,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0xFF6B7280), width: 2),
-                      ),
-                    ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '${participant.amount.toStringAsFixed(2)} €',
+              Consumer<AppState>(
+                builder: (context, appState, _) {
+                  final isMe = (appState.currentUserName ?? 'Ty') == participant.name;
+                  final displayName = isMe ? '${participant.name} (ty)' : participant.name;
+                  return Text(
+                    displayName,
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 16,
-                      fontWeight: FontWeight.w500,
                     ),
+                  );
+                },
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: _resolveBadgeColor(context, participant),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '${participant.amount.toStringAsFixed(2)} €',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
                   ),
-                ],
+                ),
               ),
             ],
           ),
@@ -100,6 +93,24 @@ class ParticipantsCard extends StatelessWidget {
           ),
       ],
     );
+  }
+  
+  Color _resolveBadgeColor(BuildContext context, Participant participant) {
+    final appState = context.read<AppState>();
+    // Permanentné zaplatené má prioritu
+    if (participant.isPaid) {
+      return const Color(0xFF10B981); // emerald-500
+    }
+    // Dočasná zelená pre aktuálneho platcu (vizuálne), bez zmeny isPaid
+    if (participant.name == appState.payer) {
+      return const Color(0xFF10B981);
+    }
+    // Záporné dlžoby červené
+    if (participant.amount < 0) {
+      return const Color(0xFFB91C1C); // red-700
+    }
+    // Inak neutrálne
+    return const Color(0xFF374151);
   }
   
   // Zrušené modálne okno na úpravu účastníkov podľa požiadavky

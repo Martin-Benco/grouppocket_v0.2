@@ -46,30 +46,61 @@ class PocketsScreen extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: const Color(0xFF141414),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(30),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SizedBox(height: 24),
-            // Header
-            _buildHeader(),
-            const SizedBox(height: 24),
-            
-            // Pocket cards
-            ...pockets.asMap().entries.map((entry) {
-              final index = entry.key;
-              final pocket = entry.value;
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: _buildPocketCard(pocket),
-              ).animate().fadeIn(
-                delay: (200 + index * 100).ms,
-                duration: 600.ms,
-              ).slideX(begin: 0.2, end: 0);
-            }),
-          ],
-        ),
+      body: Stack(
+        children: [
+          SingleChildScrollView(
+            padding: const EdgeInsets.all(30),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 24),
+                // Header
+                _buildHeader(),
+                const SizedBox(height: 24),
+                
+                // Pocket cards
+                ...pockets.asMap().entries.map((entry) {
+                  final index = entry.key;
+                  final pocket = entry.value;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: _buildPocketCard(pocket),
+                  ).animate().fadeIn(
+                    delay: (200 + index * 100).ms,
+                    duration: 600.ms,
+                  ).slideX(begin: 0.2, end: 0);
+                }),
+                const SizedBox(height: 200),
+              ],
+            ),
+          ),
+          // Semi-transparent overlay banner
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Container(
+                alignment: Alignment.topCenter,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Container(
+                  margin: const EdgeInsets.only(top: 80),
+                  padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 24),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.7), // 70% biela
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Text(
+                    'Pockety budú čoskoro dostupné',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.black,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

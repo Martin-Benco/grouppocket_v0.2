@@ -56,8 +56,10 @@ class _MainScreenState extends State<MainScreen> with TickerProviderStateMixin {
     // ak je prítomné qs, spýtaj sa na prezývku až po načítaní
     final nickname = await _askForNickname();
     if (nickname == null || nickname.trim().isEmpty) return;
-    // pridaj lokálne len ak ešte neexistuje
+    // priprav meno a nastav aktuálne meno používateľa pre túto session
     final trimmed = nickname.trim();
+    appState.setCurrentUserName(trimmed);
+    // pridaj lokálne len ak ešte neexistuje
     final already = appState.participants.any((p) => p.name.trim() == trimmed);
     if (!already) {
       // neprerátavať sumu do DB z tohto klienta, nech serverová verzia ostane

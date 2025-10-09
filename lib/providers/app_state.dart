@@ -29,14 +29,16 @@ class AppState extends ChangeNotifier {
   // QuickSplit data
   double _amount = 120.0; // Počiatočná suma ako na prototype
   List<Participant> _participants = [
-    Participant(name: 'Ty', selected: true, amount: 0.0),
+    Participant(name: 'Ty', selected: true, amount: 0.0, isPaid: false),
   ];
   String _payer = 'Ty';
   List<SplitItem> _splitItems = [];
-  // PayMe konfigurácia príjemcu (demo hodnoty, nahraď vlastnými)
-  String _payeeIban = 'SK6807200002891987426353';
-  String _payeeName = 'GroupPocket';
+  // PayMe konfigurácia príjemcu – vyplní tvorca pri prvom vstupe
+  String _payeeIban = '';
+  String _payeeName = '';
   String _currency = 'EUR';
+  String? _currentUserName;
+  bool _hasChangedAmount = false;
   
   double get amount => _amount;
   List<Participant> get participants => _participants;
@@ -45,12 +47,20 @@ class AppState extends ChangeNotifier {
   String get payeeIban => _payeeIban;
   String get payeeName => _payeeName;
   String get currency => _currency;
+  String? get currentUserName => _currentUserName;
+  bool get hasChangedAmount => _hasChangedAmount;
+
+  void setCurrentUserName(String name) {
+    _currentUserName = name;
+    notifyListeners();
+  }
 
   void setPayee({required String iban, String? name, String? currency}) {
     _payeeIban = iban;
     if (name != null) _payeeName = name;
     if (currency != null) _currency = currency;
     notifyListeners();
+    _updateQuickSplit();
   }
   
   void setAmount(double amount) {
@@ -58,10 +68,21 @@ class AppState extends ChangeNotifier {
     _calculateAmounts();
     notifyListeners();
     _persistQuickSplit();
+    if (!_hasChangedAmount) {
+      _hasChangedAmount = true;
+      notifyListeners();
+    }
   }
   
   void setPayer(String payer) {
     _payer = payer;
+    // Ak sa zmenil platca na niekoho iného, zruš aktuálne PayMe údaje,
+    // aby nový platca doplnil svoje údaje a platba sa dočasne zablokovala.
+    if (_payeeName != payer) {
+      _payeeName = '';
+      _payeeIban = '';
+    }
+    _calculateAmounts();
     notifyListeners();
     _updateQuickSplit();
   }
@@ -73,12 +94,29 @@ class AppState extends ChangeNotifier {
   }
   
   void addParticipant(String name, {bool sync = true}) {
-    _participants.add(Participant(name: name, selected: true, amount: 0.0));
+    _participants.add(Participant(name: name, selected: true, amount: 0.0, isPaid: false));
     _calculateAmounts();
     notifyListeners();
     if (sync) {
       _updateQuickSplit();
     }
+  }
+
+  /// Premenuje aktuálneho používateľa (default "Ty") na celé meno
+  void renameCurrentUser(String newName) {
+    final oldName = _currentUserName ?? 'Ty';
+    _currentUserName = newName;
+    for (final p in _participants) {
+      if (p.name == oldName) {
+        p.name = newName;
+        break;
+      }
+    }
+    if (_payer == oldName) {
+      _payer = newName;
+    }
+    notifyListeners();
+    _updateQuickSplit();
   }
 
   /// Pridá ďalšieho účastníka so štandardným názvom "Kamoš N"
@@ -108,15 +146,49 @@ class AppState extends ChangeNotifier {
     _updateQuickSplit();
   }
   
-  void _calculateAmounts() {
-    final selectedParticipants = _participants.where((p) => p.selected).toList();
-    final amountPerPerson = selectedParticipants.isNotEmpty 
-        ? _amount / selectedParticipants.length 
-        : 0.0;
-    
-    for (var participant in _participants) {
-      participant.amount = participant.selected ? amountPerPerson : 0.0;
+  void markParticipantPaid(String name) {
+    final idx = _participants.indexWhere((p) => p.name == name);
+    if (idx != -1) {
+      _participants[idx].isPaid = true;
+      notifyListeners();
+      _updateQuickSplit();
     }
+  }
+  
+  void _calculateAmounts() {
+    // Zohľadni všetkých vybraných vrátane platcu
+    final selectedParticipants = _participants.where((p) => p.selected).toList();
+
+    // Resetuj sumy, ale nezmeň isPaid pre ostatných
+    for (var participant in _participants) {
+      participant.amount = 0.0;
+    }
+
+    if (selectedParticipants.isEmpty) {
+      return;
+    }
+
+    // Rozdelenie s dorovnaním centov medzi všetkých vybraných (vrátane platcu)
+    final rawPerPerson = _amount / selectedParticipants.length;
+    final roundedPerPerson = double.parse(rawPerPerson.toStringAsFixed(2));
+    final preliminaryTotal = roundedPerPerson * selectedParticipants.length;
+    double remainder = double.parse((_amount - preliminaryTotal).toStringAsFixed(2));
+
+    for (final p in selectedParticipants) {
+      p.amount = roundedPerPerson;
+    }
+
+    int cents = (remainder.abs() * 100).round();
+    final sign = remainder >= 0 ? 1 : -1;
+    int i = 0;
+    while (cents > 0 && selectedParticipants.isNotEmpty) {
+      final idx = i % selectedParticipants.length;
+      selectedParticipants[idx].amount = double.parse((selectedParticipants[idx].amount + sign * 0.01).toStringAsFixed(2));
+      i += 1;
+      cents -= 1;
+    }
+
+    // isPaid sa nemení pri prepočte; označuje len permanentné zaplatenie
   }
   
   double get totalSplitItemsAmount {
@@ -160,7 +232,7 @@ class AppState extends ChangeNotifier {
     return {
       'amount': _amount,
       'participants': _participants
-          .map((p) => {'name': p.name, 'selected': p.selected, 'amount': p.amount})
+          .map((p) => {'name': p.name, 'selected': p.selected, 'amount': p.amount, 'isPaid': p.isPaid})
           .toList(),
       'payer': _payer,
       'splitItems': _splitItems
@@ -189,6 +261,7 @@ class AppState extends ChangeNotifier {
                     name: e['name'] as String? ?? '',
                     selected: e['selected'] as bool? ?? true,
                     amount: (e['amount'] as num?)?.toDouble() ?? 0.0,
+                    isPaid: e['isPaid'] as bool? ?? false,
                   ))
               .toList() ??
           [];
@@ -213,11 +286,13 @@ class Participant {
   String name;
   bool selected;
   double amount;
+  bool isPaid;
   
   Participant({
     required this.name,
     required this.selected,
     required this.amount,
+    required this.isPaid,
   });
 }
 
