@@ -200,6 +200,34 @@ class FirebaseService {
       return null;
     }
   }
+
+  /// Connect user to school
+  Future<void> connectUserToSchool(String userId, String schoolId, String schoolCode) async {
+    try {
+      await _db.collection('users').doc(userId).set({
+        'schoolId': schoolId,
+        'schoolCodeVerifiedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      print('User connected to school: $schoolId');
+    } catch (e) {
+      print('Error connecting user to school: $e');
+      rethrow;
+    }
+  }
+
+  /// Disconnect user from school
+  Future<void> disconnectUserFromSchool(String userId) async {
+    try {
+      await _db.collection('users').doc(userId).update({
+        'schoolId': FieldValue.delete(),
+        'schoolCodeVerifiedAt': FieldValue.delete(),
+      });
+      print('User disconnected from school');
+    } catch (e) {
+      print('Error disconnecting user from school: $e');
+      rethrow;
+    }
+  }
   
   Future<Map<String, dynamic>?> getUserProfile() async {
     try {

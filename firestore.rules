@@ -1,10 +1,333 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // DOČASNÉ: Úplne otvorené pravidlá pre testovanie
-    // POZOR: Toto je len pre testovanie! V produkcii použij bezpečnejšie pravidlá
-    match /{document=**} {
+    
+    // ========== Helper Functions ==========
+    
+    // Check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Check if user is school admin (created the school)
+    function isSchoolAdmin(schoolId) {
+      return isAuthenticated() && 
+             exists(/databases/$(database)/documents/schools/$(schoolId)) &&
+             get(/databases/$(database)/documents/schools/$(schoolId)).data.createdBy == request.auth.uid;
+    }
+    
+    // Check if user is pocket admin (created the pocket or has admin role)
+    function isPocketAdmin(pocketId) {
+      return isAuthenticated() && (
+        // Created the pocket
+        (exists(/databases/$(database)/documents/pockets/$(pocketId)) &&
+         get(/databases/$(database)/documents/pockets/$(pocketId)).data.createdBy == request.auth.uid) ||
+        // Is school admin of the pocket's school
+        (exists(/databases/$(database)/documents/pockets/$(pocketId)) &&
+         isSchoolAdmin(get(/databases/$(database)/documents/pockets/$(pocketId)).data.schoolId)) ||
+        // Has admin role in members
+        (exists(/databases/$(database)/documents/pockets/$(pocketId)/members/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/pockets/$(pocketId)/members/$(request.auth.uid)).data.role in ['admin', 'school_admin'])
+      );
+    }
+    
+    // Check if user is member of pocket
+    function isPocketMember(pocketId) {
+      return isAuthenticated() && 
+             exists(/databases/$(database)/documents/pockets/$(pocketId)/members/$(request.auth.uid));
+    }
+    
+    // Validate role enum
+    function isValidRole(role) {
+      return role in ['member', 'admin', 'school_admin'];
+    }
+    
+    // Validate pocket status enum
+    function isValidPocketStatus(status) {
+      return status in ['active', 'archived', 'completed'];
+    }
+    
+    // Validate transaction type enum
+    function isValidTransactionType(type) {
+      return type in ['contribution', 'obligation'];
+    }
+    
+    // Validate transaction status enum
+    function isValidTransactionStatus(status) {
+      return status in ['pending', 'confirmed', 'cancelled'];
+    }
+    
+    // Validate allowed fields for School
+    function hasValidSchoolFields(data) {
+      let allowed = ['name', 'code', 'createdBy', 'createdAt', 'updatedAt', 'settings'];
+      return data.keys().hasAll(allowed) && 
+             data.keys().hasOnly(allowed);
+    }
+    
+    // Validate allowed fields for Pocket
+    function hasValidPocketFields(data) {
+      let allowed = ['schoolId', 'title', 'description', 'targetAmount', 'currency', 'status', 
+                     'createdBy', 'createdAt', 'updatedAt', 'settings', 'feeConfig'];
+      return data.keys().hasAll(['schoolId', 'title', 'createdBy']) &&
+             data.keys().hasOnly(allowed);
+    }
+    
+    // Validate feeConfig structure
+    function hasValidFeeConfig(feeConfig) {
+      return feeConfig.keys().hasAll(['enabled', 'amountPerMember', 'currency', 'recipientUserId', 
+                                      'recipientIban', 'paymentNoteTemplate', 'createdAt', 'updatedAt']) &&
+             feeConfig.enabled is bool &&
+             feeConfig.amountPerMember is number &&
+             feeConfig.amountPerMember > 0 &&
+             feeConfig.currency is string &&
+             feeConfig.recipientUserId is string &&
+             feeConfig.recipientIban is string &&
+             feeConfig.paymentNoteTemplate is string;
+    }
+    
+    // Validate allowed fields for PocketMember
+    function hasValidMemberFields(data) {
+      let allowed = ['pocketId', 'userId', 'name', 'email', 'role', 'iban', 'fullName', 
+                     'balance', 'joinedAt', 'updatedAt'];
+      return data.keys().hasAll(['pocketId', 'name']) &&
+             data.keys().hasOnly(allowed);
+    }
+    
+    // Validate allowed fields for Transaction
+    function hasValidTransactionFields(data) {
+      let allowed = ['pocketId', 'memberId', 'type', 'amount', 'description', 'createdBy', 
+                     'createdAt', 'status', 'payMeLink', 'feePayment', 'payerUserId'];
+      return data.keys().hasAll(['pocketId', 'memberId', 'type', 'amount', 'createdBy']) &&
+             data.keys().hasOnly(allowed);
+    }
+    
+    // Check if feePayment transaction is valid
+    function isValidFeePayment(data) {
+      // If feePayment is true, payerUserId must equal auth.uid
+      return !('feePayment' in data) || 
+             !data.feePayment || 
+             (data.feePayment == true && 
+              'payerUserId' in data && 
+              data.payerUserId == request.auth.uid);
+    }
+    
+    // Validate allowed fields for Invite
+    function hasValidInviteFields(data) {
+      let allowed = ['pocketId', 'code', 'createdBy', 'expiresAt', 'maxUses', 'usedCount', 'createdAt'];
+      return data.keys().hasAll(['pocketId', 'code', 'createdBy']) &&
+             data.keys().hasOnly(allowed);
+    }
+    
+    // ========== QuickSplit Rules (Unchanged) ==========
+    
+    match /quicksplits/{quicksplitId} {
+      // Keep existing QuickSplit rules open for now (as per current state)
+      // TODO: Add proper QuickSplit security rules in future PR
       allow read, write: if true;
+    }
+    
+    match /users/{userId} {
+      // Users can read their own profile, admins can read all
+      allow read: if isAuthenticated();
+      // Users can only write their own profile
+      // schoolId and schoolCodeVerifiedAt can only be set by the user themselves
+      allow write: if isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    match /feedback/{feedbackId} {
+      // Anyone authenticated can create feedback, read requires admin (future)
+      allow create: if isAuthenticated();
+      allow read, update, delete: if false; // Admin only (not implemented yet)
+    }
+    
+    // ========== Schools Collection ==========
+    
+    match /schools/{schoolId} {
+      // Read: Anyone authenticated can read schools (public metadata)
+      // OR: Only members can read (if privacy is required, uncomment alternative)
+      allow read: if isAuthenticated();
+      // Alternative (more restrictive): allow read: if isSchoolAdmin(schoolId) || isPocketMemberInSchool(schoolId);
+      
+      // Create: Any authenticated user can create a school
+      allow create: if isAuthenticated() &&
+                      hasValidSchoolFields(request.resource.data) &&
+                      request.resource.data.createdBy == request.auth.uid &&
+                      request.resource.data.name is string &&
+                      request.resource.data.code is string &&
+                      request.resource.data.name.size() > 0 &&
+                      request.resource.data.name.size() <= 100 &&
+                      request.resource.data.code.size() >= 6 &&
+                      request.resource.data.code.size() <= 10 &&
+                      request.resource.data.code.matches('^[A-Z0-9]+$');
+      
+      // Update/Delete: Only school admin (creator) can modify
+      allow update: if isSchoolAdmin(schoolId) &&
+                      hasValidSchoolFields(request.resource.data) &&
+                      request.resource.data.createdBy == resource.data.createdBy; // Cannot change creator
+      
+      allow delete: if isSchoolAdmin(schoolId);
+    }
+    
+    // ========== Pockets Collection ==========
+    
+    match /pockets/{pocketId} {
+      // Read: Only members of the pocket can read
+      allow read: if isPocketMember(pocketId) || isPocketAdmin(pocketId);
+      
+      // Create: Any authenticated user can create, but must be school admin or pocket admin
+      allow create: if isAuthenticated() &&
+                      hasValidPocketFields(request.resource.data) &&
+                      request.resource.data.createdBy == request.auth.uid &&
+                      request.resource.data.title is string &&
+                      request.resource.data.title.size() > 0 &&
+                      request.resource.data.title.size() <= 100 &&
+                      request.resource.data.schoolId is string &&
+                      exists(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)) &&
+                      (isSchoolAdmin(request.resource.data.schoolId) || 
+                       // Allow if school settings allow public creation (future feature)
+                       get(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)).data.settings.allowPublicJoin == true) &&
+                      isValidPocketStatus(request.resource.data.status) &&
+                      (!('targetAmount' in request.resource.data) || 
+                       (request.resource.data.targetAmount is number && 
+                        request.resource.data.targetAmount > 0)) &&
+                      // FeeConfig validation: only admin can set, must be valid structure
+                      (!('feeConfig' in request.resource.data) || 
+                       (request.resource.data.feeConfig == null) ||
+                       hasValidFeeConfig(request.resource.data.feeConfig));
+      
+      // Update: Only pocket admin can update
+      allow update: if isPocketAdmin(pocketId) &&
+                      hasValidPocketFields(request.resource.data) &&
+                      request.resource.data.createdBy == resource.data.createdBy && // Cannot change creator
+                      request.resource.data.schoolId == resource.data.schoolId && // Cannot change school
+                      // Status can only transition to archived/completed, not back to active
+                      (request.resource.data.status == resource.data.status ||
+                       (resource.data.status == 'active' && 
+                        request.resource.data.status in ['archived', 'completed'])) &&
+                      // FeeConfig validation: only admin can modify, must be valid structure
+                      (!('feeConfig' in request.resource.data) || 
+                       (request.resource.data.feeConfig == null) ||
+                       hasValidFeeConfig(request.resource.data.feeConfig));
+      
+      // Delete: Only school admin can delete
+      allow delete: if exists(/databases/$(database)/documents/pockets/$(pocketId)) &&
+                      isSchoolAdmin(get(/databases/$(database)/documents/pockets/$(pocketId)).data.schoolId);
+      
+      // ========== Members Subcollection ==========
+      
+      match /members/{memberId} {
+        // Read: Only pocket members can read members list
+        allow read: if isPocketMember(pocketId) || isPocketAdmin(pocketId);
+        
+        // Create: Anyone authenticated can create (for joining), but pocket admin can also add
+        allow create: if isAuthenticated() &&
+                        hasValidMemberFields(request.resource.data) &&
+                        request.resource.data.pocketId == pocketId &&
+                        request.resource.data.name is string &&
+                        request.resource.data.name.size() > 0 &&
+                        request.resource.data.name.size() <= 100 &&
+                        isValidRole(request.resource.data.role) &&
+                        request.resource.data.balance == 0.0; // New members start with 0 balance
+        
+        // Update: Member can update own data, admin can update any member
+        // BUT: balance cannot be changed directly (only via transactions)
+        // AND: role changes require admin
+        allow update: if (request.auth.uid == memberId && 
+                           request.resource.data.balance == resource.data.balance && // Cannot change balance
+                           request.resource.data.role == resource.data.role) || // Cannot change role
+                        (isPocketAdmin(pocketId) &&
+                         // Admin can change role, but cannot remove last admin
+                         // (This check is best-effort; full check in repository)
+                         request.resource.data.balance == resource.data.balance); // Cannot change balance directly
+        
+        // Delete: Only pocket admin can remove members
+        // Last admin check is in repository (defense-in-depth)
+        allow delete: if isPocketAdmin(pocketId);
+      }
+      
+      // ========== Transactions Subcollection ==========
+      
+      match /transactions/{transactionId} {
+        // Read: Members can read their own transactions, admins can read all
+        allow read: if isPocketMember(pocketId) && 
+                      (request.auth.uid == resource.data.memberId || 
+                       isPocketAdmin(pocketId));
+        
+        // Create: Only pocket admin can create transactions
+        // OR: Member can create transaction for themselves (if allowed by settings)
+        // OR: Member can create feePayment transaction for themselves
+        allow create: if isPocketMember(pocketId) &&
+                        hasValidTransactionFields(request.resource.data) &&
+                        isValidFeePayment(request.resource.data) && // Fee payment validation
+                        request.resource.data.pocketId == pocketId &&
+                        request.resource.data.createdBy == request.auth.uid &&
+                        isValidTransactionType(request.resource.data.type) &&
+                        isValidTransactionStatus(request.resource.data.status) &&
+                        request.resource.data.amount is number &&
+                        request.resource.data.amount > 0 &&
+                        exists(/databases/$(database)/documents/pockets/$(pocketId)/members/$(request.resource.data.memberId)) &&
+                        // Admin can create for anyone, member can only create for themselves
+                        // For feePayment: payerUserId must equal auth.uid (enforced by isValidFeePayment)
+                        (isPocketAdmin(pocketId) || 
+                         request.resource.data.memberId == request.auth.uid ||
+                         (request.resource.data.feePayment == true && 
+                          'payerUserId' in request.resource.data &&
+                          request.resource.data.payerUserId == request.auth.uid));
+        
+        // Update: Only admin can update status (pending->confirmed, or void/cancel), no other fields
+        allow update: if isPocketAdmin(pocketId) &&
+                        // Only status can be changed
+                        request.resource.data.pocketId == resource.data.pocketId &&
+                        request.resource.data.memberId == resource.data.memberId &&
+                        request.resource.data.type == resource.data.type &&
+                        request.resource.data.amount == resource.data.amount &&
+                        request.resource.data.createdBy == resource.data.createdBy &&
+                        request.resource.data.createdAt == resource.data.createdAt &&
+                        // Fee payment fields cannot be changed
+                        (!('feePayment' in request.resource.data) || 
+                         request.resource.data.feePayment == resource.data.feePayment) &&
+                        (!('payerUserId' in request.resource.data) || 
+                         request.resource.data.payerUserId == resource.data.payerUserId) &&
+                        isValidTransactionStatus(request.resource.data.status) &&
+                        // Status transitions: pending->confirmed (admin only), or to cancelled
+                        (request.resource.data.status == resource.data.status ||
+                         (resource.data.status == 'pending' && request.resource.data.status == 'confirmed') ||
+                         request.resource.data.status == 'cancelled');
+        
+        // Delete: Transactions are immutable (no deletes)
+        allow delete: if false;
+      }
+      
+      // ========== Invites Subcollection ==========
+      
+      match /invites/{inviteId} {
+        // Read: Only pocket admin can read invites
+        allow read: if isPocketAdmin(pocketId);
+        
+        // Create: Only pocket admin can create invites
+        allow create: if isPocketAdmin(pocketId) &&
+                        hasValidInviteFields(request.resource.data) &&
+                        request.resource.data.pocketId == pocketId &&
+                        request.resource.data.createdBy == request.auth.uid &&
+                        request.resource.data.code is string &&
+                        request.resource.data.code.size() >= 6 &&
+                        request.resource.data.code.size() <= 10 &&
+                        request.resource.data.code.matches('^[A-Z0-9]+$') &&
+                        request.resource.data.usedCount == 0; // New invites start at 0
+        
+        // Update: Only pocket admin can update (e.g., increment usedCount)
+        // Users cannot modify invite fields arbitrarily
+        allow update: if isPocketAdmin(pocketId) &&
+                        request.resource.data.pocketId == resource.data.pocketId &&
+                        request.resource.data.code == resource.data.code &&
+                        request.resource.data.createdBy == resource.data.createdBy &&
+                        request.resource.data.createdAt == resource.data.createdAt &&
+                        // Only usedCount can be incremented, expiresAt/maxUses can be updated
+                        (request.resource.data.usedCount >= resource.data.usedCount); // Cannot decrease usedCount
+        
+        // Delete: Only pocket admin can delete invites
+        allow delete: if isPocketAdmin(pocketId);
+      }
     }
   }
 }

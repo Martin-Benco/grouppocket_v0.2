@@ -11,6 +11,15 @@ if %errorlevel% neq 0 (
 )
 
 echo.
+echo 📊 Deploying Firestore indexes...
+firebase deploy --only firestore:indexes
+if %errorlevel% neq 0 (
+    echo ❌ Error deploying Firestore indexes
+    pause
+    exit /b 1
+)
+
+echo.
 echo 🌐 Deploying hosting...
 firebase deploy --only hosting
 if %errorlevel% neq 0 (

@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'dart:html' as html;
 import 'dart:convert';
 import '../services/auth_service.dart';
 import '../services/firebase_service.dart';
 import '../providers/app_state.dart';
+import '../repositories/school_repository.dart';
+import '../models/school.dart';
+import 'connect_school_screen.dart';
+import 'register_school_screen.dart';
 
 class AccountScreen extends StatefulWidget {
   const AccountScreen({super.key});
@@ -22,6 +28,10 @@ class _AccountScreenState extends State<AccountScreen> {
   bool _isLoginMode = true;
   bool _isLoading = false;
   bool _obscurePassword = true;
+  
+  // Cache for school future to prevent infinite rebuilds
+  String? _cachedSchoolId;
+  Future<School?>? _cachedSchoolFuture;
 
   @override
   void dispose() {
@@ -29,6 +39,7 @@ class _AccountScreenState extends State<AccountScreen> {
     _passwordController.dispose();
     _nameController.dispose();
     _ibanController.dispose();
+    _cachedSchoolFuture = null; // Clear cache
     super.dispose();
   }
 
@@ -532,6 +543,11 @@ class _AccountScreenState extends State<AccountScreen> {
             ),
             const SizedBox(height: 32),
             
+            // School section
+            _buildSchoolSection(user),
+            
+            const SizedBox(height: 32),
+            
             // Account actions
             _buildProfileActionItem(
               icon: Icons.edit_outlined,
@@ -562,6 +578,242 @@ class _AccountScreenState extends State<AccountScreen> {
         ),
       ),
     );
+  }
+
+  Widget _buildSchoolSection(user) {
+    return FutureBuilder<Map<String, dynamic>?>(
+      future: _getUserDataForDisplay(user),
+      builder: (context, snapshot) {
+        String? schoolId;
+        DateTime? verifiedAt;
+        
+        if (snapshot.hasData && snapshot.data != null) {
+          schoolId = snapshot.data!['schoolId'] as String?;
+          final verifiedAtTimestamp = snapshot.data!['schoolCodeVerifiedAt'];
+          if (verifiedAtTimestamp != null) {
+            verifiedAt = (verifiedAtTimestamp as Timestamp).toDate();
+          }
+        }
+
+        return Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: const Color(0xFF1A1A1A),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.school, color: Color(0xFF5E18EA), size: 24),
+                  const SizedBox(width: 12),
+                  Text(
+                    'Škola',
+                    style: GoogleFonts.poppins(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              if (schoolId == null) ...[
+                Text(
+                  'Nie si pripojený k žiadnej škole',
+                  style: GoogleFonts.poppins(
+                    fontSize: 14,
+                    color: const Color(0xFF9CA3AF),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const ConnectSchoolScreen(),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.link, size: 18),
+                        label: const Text('Pripojiť školu'),
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Color(0xFF5E18EA)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const RegisterSchoolScreen(),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('Vytvoriť školu'),
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Color(0xFF5E18EA)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ] else ...[
+                FutureBuilder<School?>(
+                  future: _getSchoolFuture(schoolId),
+                  builder: (context, schoolSnapshot) {
+                    if (schoolSnapshot.connectionState == ConnectionState.waiting) {
+                      return const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF5E18EA)),
+                        ),
+                      );
+                    }
+
+                    final school = schoolSnapshot.data;
+                    if (school == null) {
+                      return Text(
+                        'Škola nebola nájdená',
+                        style: GoogleFonts.poppins(
+                          fontSize: 14,
+                          color: const Color(0xFF9CA3AF),
+                        ),
+                      );
+                    }
+
+                    // Check if user is admin (created the school)
+                    final authService = context.read<AuthService>();
+                    final userId = authService.currentUser?.uid;
+                    final isAdmin = school.createdBy == userId;
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          school.name,
+                          style: GoogleFonts.poppins(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                        if (school.city != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            school.city!,
+                            style: GoogleFonts.poppins(
+                              fontSize: 12,
+                              color: const Color(0xFF9CA3AF),
+                            ),
+                          ),
+                        ],
+                        if (verifiedAt != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            'Pripojený: ${_formatSchoolDate(verifiedAt)}',
+                            style: GoogleFonts.poppins(
+                              fontSize: 12,
+                              color: const Color(0xFF9CA3AF),
+                            ),
+                          ),
+                        ],
+                        // Show school code if user is admin (created the school)
+                        if (isAdmin) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1A1A1A),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: const Color(0xFF5E18EA), width: 1),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Kód školy',
+                                        style: GoogleFonts.poppins(
+                                          fontSize: 12,
+                                          color: const Color(0xFF9CA3AF),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      SelectableText(
+                                        school.code,
+                                        style: GoogleFonts.poppins(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w700,
+                                          color: const Color(0xFF5E18EA),
+                                          letterSpacing: 2,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.copy, color: Color(0xFF5E18EA)),
+                                  onPressed: () {
+                                    Clipboard.setData(ClipboardData(text: school.code));
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text('Kód skopírovaný'),
+                                        backgroundColor: Color(0xFF10B981),
+                                        duration: Duration(seconds: 2),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        OutlinedButton(
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const ConnectSchoolScreen(),
+                              ),
+                            );
+                          },
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: Color(0xFF5E18EA)),
+                          ),
+                          child: Text(
+                            'Spravovať',
+                            style: GoogleFonts.poppins(
+                              fontSize: 14,
+                              color: const Color(0xFF5E18EA),
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  String _formatSchoolDate(DateTime date) {
+    return '${date.day}.${date.month}.${date.year}';
   }
 
   Widget _buildProfileActionItem({
@@ -1250,26 +1502,49 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   Future<Map<String, dynamic>?> _getUserDataForDisplay(user) async {
-    // CENTRALIZOVANÁ METÓDA: Načítaj údaje z Firestore pomocou AppState
-    final appState = context.read<AppState>();
-    final loaded = await appState.loadUserDataFromFirestore();
-    
-    if (loaded && appState.hasUserPaymentData) {
-      return {
-        'fullName': appState.userFullName,
-        'iban': appState.userIban,
-      };
+    // Load from Firestore directly to get schoolId
+    try {
+      final firebaseService = context.read<FirebaseService>();
+      final profile = await firebaseService.getUserProfileFromFirestore(user.uid);
+      
+      if (profile != null) {
+        // Also load payment data from AppState
+        final appState = context.read<AppState>();
+        await appState.loadUserDataFromFirestore();
+        
+        return {
+          'fullName': appState.userFullName ?? profile['fullName'] as String?,
+          'iban': appState.userIban ?? profile['iban'] as String?,
+          'schoolId': profile['schoolId'] as String?,
+          'schoolCodeVerifiedAt': profile['schoolCodeVerifiedAt'],
+        };
+      }
+    } catch (e) {
+      print('Error loading user profile: $e');
     }
     
     // Fallback na globálne údaje (ak sú lokálne uložené)
+    final appState = context.read<AppState>();
     if (appState.hasUserPaymentData) {
       return {
         'fullName': appState.userFullName,
         'iban': appState.userIban,
+        'schoolId': null,
+        'schoolCodeVerifiedAt': null,
       };
     }
     
     return null;
+  }
+  
+  // Get school future with caching to prevent infinite rebuilds
+  Future<School?> _getSchoolFuture(String schoolId) {
+    // If schoolId changed or future doesn't exist, create new future
+    if (_cachedSchoolId != schoolId || _cachedSchoolFuture == null) {
+      _cachedSchoolId = schoolId;
+      _cachedSchoolFuture = context.read<SchoolRepository>().getSchool(schoolId);
+    }
+    return _cachedSchoolFuture!;
   }
   
   void _loadUserDataFromFirestore(user) async {

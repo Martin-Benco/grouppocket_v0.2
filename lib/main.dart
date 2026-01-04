@@ -4,8 +4,11 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'screens/main_screen.dart';
 import 'providers/app_state.dart';
+import 'providers/pocket_state.dart';
 import 'services/firebase_service.dart';
 import 'services/auth_service.dart';
+import 'repositories/pocket_repository.dart';
+import 'repositories/school_repository.dart';
 import 'firebase_options.dart';
 
 Future<void> main() async {
@@ -30,8 +33,15 @@ class GroupPocketApp extends StatelessWidget {
       providers: [
         Provider(create: (context) => AuthService()),
         Provider(create: (context) => FirebaseService()),
+        Provider(create: (context) => PocketRepository()),
+        Provider(create: (context) => SchoolRepository()),
         ChangeNotifierProvider(create: (context) => AppState(
           firebaseService: context.read<FirebaseService>(),
+          authService: context.read<AuthService>(),
+        )),
+        ChangeNotifierProvider(create: (context) => PocketState(
+          pocketRepository: context.read<PocketRepository>(),
+          schoolRepository: context.read<SchoolRepository>(),
           authService: context.read<AuthService>(),
         )),
       ],
