@@ -1,6 +1,57 @@
 <!DOCTYPE html>
 <html>
 <head>
+  <!-- FIX: Ochrana proti RequireJS/jQuery konfliktom -->
+  <script>
+    (function() {
+      'use strict';
+      
+      // Potlač chyby z RequireJS/jQuery v konzole (neškodné pre Flutter)
+      var originalError = window.onerror;
+      window.onerror = function(msg, url, line, col, error) {
+        // Ignoruj RequireJS/jQuery chyby - len potlač zobrazenie, neblokuj Flutter
+        if (msg && (
+          msg.indexOf('Mismatched anonymous define') !== -1 ||
+          msg.indexOf('$ is not defined') !== -1 ||
+          msg.indexOf('require.js') !== -1 ||
+          msg.indexOf('inject.js') !== -1 ||
+          (url && (url.indexOf('require.js') !== -1 || url.indexOf('inject.js') !== -1))
+        )) {
+          return true; // Potlač chybu
+        }
+        // Inak zavolaj pôvodný error handler
+        if (originalError) {
+          return originalError.apply(this, arguments);
+        }
+        return false;
+      };
+      
+      // Potlač aj unhandled Promise rejections z RequireJS/jQuery
+      window.addEventListener('unhandledrejection', function(event) {
+        var reason = event.reason;
+        var msg = reason && (reason.message || reason.toString() || '');
+        if (msg && (
+          msg.indexOf('Mismatched anonymous define') !== -1 ||
+          msg.indexOf('$ is not defined') !== -1 ||
+          msg.indexOf('require.js') !== -1 ||
+          msg.indexOf('inject.js') !== -1
+        )) {
+          event.preventDefault(); // Potlač chybu
+        }
+      });
+      
+      // Zabezpeč, že Flutter bootstrap sa načíta skôr - načítaj ho hneď
+      // Toto zabezpečí, že Flutter sa načíta predtým, ako RequireJS môže blokovať
+      if (document.readyState === 'loading') {
+        // HTML sa ešte načítava - načítaj Flutter bootstrap hneď
+        var flutterScript = document.createElement('script');
+        flutterScript.src = 'flutter_bootstrap.js';
+        flutterScript.async = true;
+        document.head.appendChild(flutterScript);
+      }
+      
+    })();
+  </script>
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
@@ -15,11 +66,23 @@
   <meta name="apple-mobile-web-app-title" content="GroupPocket">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
-  <!-- Favicon -->
+  <!-- Favicon - fialová guľa -->
+  <link rel="icon" type="image/svg+xml" href="favicon.svg"/>
   <link rel="icon" type="image/png" href="favicon.png"/>
 
   <title>GroupPocket</title>
   <link rel="manifest" href="manifest.json">
+  
+  <!-- Google Sign-In Client ID -->
+  <!-- 
+    INŠTRUKCIE na získanie Client ID:
+    1. Choď do: https://console.firebase.google.com/ → projekt grouppocket-402df
+    2. Authentication → Sign-in method → Google → Enable (ak nie je)
+    3. Skopíruj "Web client ID" z "Web SDK configuration"
+    4. Nahraď hodnotu nižšie
+    Pozri GOOGLE_CLIENT_ID_INSTRUCTIONS.md pre detailné inštrukcie
+  -->
+  <meta name="google-signin-client_id" content="321578774200-eicitt5ja3h9ie93rocf3lm09t92l772.apps.googleusercontent.com">
   
   <!-- Google Fonts -->
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -51,7 +114,6 @@
       background: #141414;
     }
   </style>
-  <script src="flutter_bootstrap.js" async></script>
 
 </body>
 </html>

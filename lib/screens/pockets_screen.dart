@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../models/pocket.dart';
+import 'add_pocket_screen.dart';
 
 class PocketsScreen extends StatelessWidget {
   const PocketsScreen({super.key});
@@ -48,64 +49,14 @@ class PocketsScreen extends StatelessWidget {
       backgroundColor: const Color(0xFF141414),
       body: Stack(
         children: [
-          SingleChildScrollView(
-            padding: const EdgeInsets.all(30),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SizedBox(height: 24),
-                // Header
-                _buildHeader(),
-                const SizedBox(height: 24),
-                
-                // Pocket cards
-                ...pockets.asMap().entries.map((entry) {
-                  final index = entry.key;
-                  final pocket = entry.value;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: _buildPocketCard(pocket),
-                  ).animate().fadeIn(
-                    delay: (200 + index * 100).ms,
-                    duration: 600.ms,
-                  ).slideX(begin: 0.2, end: 0);
-                }),
-                const SizedBox(height: 200),
-              ],
-            ),
-          ),
-          // Semi-transparent overlay banner
-          Positioned.fill(
-            child: IgnorePointer(
-              child: Container(
-                alignment: Alignment.topCenter,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Container(
-                  margin: const EdgeInsets.only(top: 80),
-                  padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 24),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.7), // 70% biela
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Text(
-                    'Pockety budú čoskoro dostupné',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.black,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          // Banner overlay - práce prebiehajú
+          _buildWorkInProgressBanner(),
         ],
       ),
     );
   }
   
-  Widget _buildHeader() {
+  Widget _buildHeader(BuildContext context) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -119,8 +70,9 @@ class PocketsScreen extends StatelessWidget {
         ),
         GestureDetector(
           onTap: () {
-            // TODO: Implementovať pridanie pocketu
-            print('Pridať pocket');
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const AddPocketScreen()),
+            );
           },
           child: Container(
             width: 40,
@@ -261,5 +213,62 @@ class PocketsScreen extends StatelessWidget {
       case PocketStatus.owedToYou:
         return Colors.white;
     }
+  }
+  
+  Widget _buildWorkInProgressBanner() {
+    return Positioned.fill(
+      child: Center(
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 30),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.2),
+                blurRadius: 20,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.construction,
+                color: Color(0xFF5E18EA),
+                size: 32,
+              ),
+              const SizedBox(width: 16),
+              Flexible(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Na tomto sa ešte pracuje',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF141414),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Funkcia Pockety bude čoskoro dostupná',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: const Color(0xFF141414).withOpacity(0.7),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ).animate().fadeIn(delay: 400.ms, duration: 600.ms);
   }
 }

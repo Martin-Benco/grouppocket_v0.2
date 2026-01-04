@@ -22,12 +22,28 @@ class FirebaseService {
 
   Future<void> updateQuickSplit(String id, Map<String, dynamic> data) async {
     try {
-      await _db.collection('quicksplits').doc(id).update({
+      // DÔLEŽITÉ: Použij set() s merge: true namiesto update(), aby sa zachovali všetky polia vrátane null hodnôt
+      // Toto zabezpečí, že sa IBAN uloží správne aj keď je v nested objekte
+      await _db.collection('quicksplits').doc(id).set({
         ...data,
         'updatedAt': FieldValue.serverTimestamp(),
-      });
+      }, SetOptions(merge: true));
+      
+      // DEBUG: Overiť, že sa údaje uložili
+      final doc = await _db.collection('quicksplits').doc(id).get();
+      if (doc.exists) {
+        final savedData = doc.data();
+        final participants = savedData?['participants'] as List?;
+        if (participants != null) {
+          print('DEBUG updateQuickSplit: Verified saved participants:');
+          for (var p in participants) {
+            print('DEBUG updateQuickSplit:   - ${p['name']}: iban=${p['iban']}, fullName=${p['fullName']}');
+          }
+        }
+      }
     } catch (e) {
       print('Error updateQuickSplit: $e');
+      rethrow; // Re-throw aby sme videli chybu
     }
   }
 
@@ -40,7 +56,15 @@ class FirebaseService {
         final data = snap.data() as Map<String, dynamic>;
         final List<dynamic> current = (data['participants'] as List<dynamic>?) ?? [];
         final String newName = (participant['name'] as String).trim();
-        final bool exists = current.any((p) => (p is Map<String, dynamic>) && (p['name'] as String?)?.trim() == newName);
+        final String? nickname = participant['nickname'] as String?;
+        final bool exists = current.any((p) {
+          if (p is Map<String, dynamic>) {
+            final pName = (p['name'] as String?)?.trim();
+            final pNickname = (p['nickname'] as String?)?.trim();
+            return pName == newName || pNickname == newName || pName == nickname || pNickname == nickname;
+          }
+          return false;
+        });
         if (exists) {
           // nič nemeníme, už existuje
           return;
@@ -141,8 +165,8 @@ class FirebaseService {
       print('Share data načítané (simulácia): $shareId');
       return {
         'amount': 100.0,
-        'participants': ['Martin', 'Kristína'],
-        'payer': 'Martin',
+        'participants': [],
+        'payer': '',
       };
     } catch (e) {
       print('Error getting share data: $e');
@@ -151,12 +175,29 @@ class FirebaseService {
   }
   
   // User operations
-  Future<void> updateUserProfile(Map<String, dynamic> profileData) async {
+  Future<void> updateUserProfile(String userId, Map<String, dynamic> profileData) async {
     try {
-      await Future.delayed(const Duration(milliseconds: 500));
-      print('User profile aktualizovaný (simulácia)');
+      await _db.collection('users').doc(userId).set({
+        ...profileData,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      print('User profile aktualizovaný v Firestore');
     } catch (e) {
       print('Error updating user profile: $e');
+      rethrow;
+    }
+  }
+  
+  Future<Map<String, dynamic>?> getUserProfileFromFirestore(String userId) async {
+    try {
+      final doc = await _db.collection('users').doc(userId).get();
+      if (doc.exists) {
+        return doc.data();
+      }
+      return null;
+    } catch (e) {
+      print('Error getting user profile from Firestore: $e');
+      return null;
     }
   }
   
@@ -164,10 +205,10 @@ class FirebaseService {
     try {
       await Future.delayed(const Duration(milliseconds: 300));
       return {
-        'name': 'Kristína Špirengová',
-        'email': 'spajrengova@gmail.com',
-        'phone': '+421 123 456 789',
-        'totalCollected': 568.0,
+        'name': '',
+        'email': '',
+        'phone': '',
+        'totalCollected': 0.0,
       };
     } catch (e) {
       print('Error getting user profile: $e');
@@ -193,6 +234,26 @@ class FirebaseService {
       print('Odhlásenie (simulácia)');
     } catch (e) {
       print('Error signing out: $e');
+    }
+  }
+  
+  // Feedback operations
+  Future<bool> submitFeedback({
+    required String type, // 'bug', 'improvement', 'other'
+    required String message,
+  }) async {
+    try {
+      await _db.collection('feedback').add({
+        'type': type,
+        'message': message,
+        'createdAt': FieldValue.serverTimestamp(),
+        'userId': null, // Môžeš pridať userId ak je používateľ prihlásený
+      });
+      print('Feedback úspešne uložený do Firestore');
+      return true;
+    } catch (e) {
+      print('Error submitting feedback: $e');
+      return false;
     }
   }
 }

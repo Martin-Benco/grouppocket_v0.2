@@ -3,17 +3,13 @@ console.log('🚀 GroupPocket V2 Script.js načítaný!');
 
 // Globálne premenné
 let currentPage = 'quick-split';
-let currentUsername = 'Kristína';
+let currentUsername = '';
 
 // QuickSplit data
 let quickSplitData = {
     amount: 0,
-    participants: [
-        { name: 'Martin (ty)', selected: true, amount: 0 },
-        { name: 'Kristína', selected: true, amount: 0 },
-        { name: 'Jozef', selected: false, amount: 0 }
-    ],
-    payer: 'Martin',
+    participants: [],
+    payer: '',
     splitItems: []
 };
 
@@ -1052,7 +1048,7 @@ function askForPaymentDetails(nickname) {
                 <div style="display: flex; flex-direction: column; gap: 12px;">
                     <input type="text" id="fullNameInput" placeholder="Celé meno (meno a priezvisko)" 
                         class="participant-input" value="${nickname}">
-                    <input type="text" id="ibanInput" placeholder="IBAN (napr. SK12 3456 7890...)" 
+                    <input type="text" id="ibanInput" placeholder="IBAN" 
                         class="participant-input">
                     <div id="errorMessage" style="color: #EF4444; font-size: 14px; display: none;"></div>
                 </div>

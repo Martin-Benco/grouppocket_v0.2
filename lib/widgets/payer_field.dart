@@ -23,7 +23,11 @@ class PayerField extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             GestureDetector(
-              onTap: () => _showPayerModal(context),
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                print('DEBUG PayerField: GestureDetector tapped - opening modal');
+                _showPayerModal(context);
+              },
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                 decoration: BoxDecoration(
@@ -56,6 +60,11 @@ class PayerField extends StatelessWidget {
   }
   
   void _showPayerModal(BuildContext context) {
+    print('DEBUG PayerField: _showPayerModal called');
+    final appState = context.read<AppState>();
+    print('DEBUG PayerField: Current payer: ${appState.payer}');
+    print('DEBUG PayerField: Participants count: ${appState.participants.length}');
+    
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF1A1A1A),
@@ -82,11 +91,16 @@ class PayerField extends StatelessWidget {
                   final isSelected = participant.name == appState.payer;
                   
                   return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
                     onTap: () {
-                      appState.setPayer(participant.name);
+                      print('DEBUG PayerField: Participant tapped: ${participant.name}');
+                      print('DEBUG PayerField: Before setPayer - payer: ${appState.payer}');
+                      
+                      // Jednoduchá zmena platiteľa - bez dialógov a obmedzení
+                      appState.setPayer(participant.name, shouldPromptForVerification: false);
+                      
+                      print('DEBUG PayerField: After setPayer - payer: ${appState.payer}');
                       Navigator.pop(context);
-                      // Automatické pýtanie platobných údajov je vypnuté.
-                      // Údaje sa vyžadujú len pri kliknutí na "Zaplatiť"
                     },
                     child: Container(
                       width: double.infinity,
@@ -141,68 +155,4 @@ class PayerField extends StatelessWidget {
     );
   }
 
-  Future<void> _askForPayeeDetails(BuildContext context, AppState appState) async {
-    final nameController = TextEditingController(text: appState.payeeName.isNotEmpty ? appState.payeeName : (appState.currentUserName ?? ''));
-    final ibanController = TextEditingController(text: appState.payeeIban.startsWith('SK') ? appState.payeeIban : '');
-    await showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) {
-        String? error;
-        return StatefulBuilder(
-          builder: (context, setState) => AlertDialog(
-            backgroundColor: const Color(0xFF1A1A1A),
-            title: const Text('Nastaviť platobné údaje', style: TextStyle(color: Colors.white)),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameController,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    hintText: 'Celé meno',
-                    hintStyle: TextStyle(color: Color(0xFF9CA3AF)),
-                    enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: Color(0xFF929292))),
-                    focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: Color(0xFF5E18EA))),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: ibanController,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: InputDecoration(
-                    hintText: 'IBAN (napr. SK... )',
-                    hintStyle: const TextStyle(color: Color(0xFF9CA3AF)),
-                    enabledBorder: const OutlineInputBorder(borderSide: BorderSide(color: Color(0xFF929292))),
-                    focusedBorder: const OutlineInputBorder(borderSide: BorderSide(color: Color(0xFF5E18EA))),
-                    errorText: error,
-                  ),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Zrušiť', style: TextStyle(color: Color(0xFF5E18EA))),
-              ),
-              TextButton(
-                onPressed: () {
-                  final name = nameController.text.trim();
-                  final iban = ibanController.text.replaceAll(' ', '').toUpperCase();
-                  final ok = name.isNotEmpty && iban.startsWith('SK') && iban.length >= 24;
-                  if (!ok) {
-                    setState(() => error = 'Zadajte platný IBAN a meno');
-                    return;
-                  }
-                  appState.setPayee(iban: iban, name: name);
-                  Navigator.pop(context);
-                },
-                child: const Text('Uložiť', style: TextStyle(color: Color(0xFF5E18EA))),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
 }
